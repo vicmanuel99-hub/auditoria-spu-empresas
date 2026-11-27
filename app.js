@@ -1,5 +1,6 @@
 /* ============================================================================
- * app.js — Interfaz, parser Excel/CSV, filtros por columna, ordenamiento y exportación
+ * app.js — Interfaz, parser Excel/CSV, filtros por columna, ordenamiento,
+ *          modal réplica Contador CAT (SPU) + Feedback lateral y exportación
  * ============================================================================ */
 (function () {
   'use strict';
@@ -16,7 +17,7 @@
     colFilters: {
       idx: '', operador: '', fecha: '', servicio: '', origen: '',
       abonado: '', cliente: '', motivo: '', accion: '', ticket: '',
-      tiempo: '', hallazgo: '', scoreRange: ''
+      tiempo: '', scoreRange: ''
     },
     sortCol: 'score',
     sortDir: 'asc', // por defecto muestra primero los peores % para auditar rápido
@@ -24,7 +25,7 @@
     opSortDir: 'desc',
     page: 1,
     pageSize: 100,
-    expandedIds: new Set()
+    activeModalRecordId: null
   };
 
   // Helpers DOM
@@ -148,7 +149,6 @@
     let counter = 0;
     for (const raw of rawRows) {
       const mapped = raw._alreadyMapped ? raw : mapRawRow(raw);
-      // Ignorar filas completamente vacías
       if (!mapped.servicio && !mapped.comentario && !mapped.motivo && !mapped.nombre) continue;
       counter++;
       const dt = parseDateStr(mapped.fechaInicio);
@@ -193,7 +193,8 @@
     state.allRecords = records;
     state.loadedFiles = fileLabels;
     state.page = 1;
-    state.expandedIds.clear();
+    state.activeModalRecordId = null;
+    closeSpuModal();
 
     populateSelectFilters();
     renderLoadedChips();
@@ -243,7 +244,6 @@
     const gq = N(state.globalSearch);
     const cf = state.colFilters;
 
-    // Actualizar contadores por servicio sobre el total
     $('cnt-all').textContent = state.allRecords.length;
     $('cnt-mfe').textContent = state.allRecords.filter(r => r.audit.flags.isMFE).length;
     $('cnt-atemp').textContent = state.allRecords.filter(r => r.audit.flags.isATEMP).length;
@@ -280,18 +280,10 @@
         if (cf.tiempo === '>480' && !(t > 480)) return false;
       }
 
-      if (cf.hallazgo) {
-        if (cf.hallazgo === 'grave' && r.audit.graveCount === 0) return false;
-        if (cf.hallazgo === 'media' && r.audit.mediaCount === 0) return false;
-        if (cf.hallazgo === 'leve' && r.audit.leveCount === 0) return false;
-        if (cf.hallazgo === 'ok' && r.audit.negativeFindings.length > 0) return false;
-      }
-
       if (cf.scoreRange && r.audit.nivelKey !== cf.scoreRange) return false;
       return true;
     });
 
-    // Ordenamiento
     const col = state.sortCol;
     const dir = state.sortDir === 'asc' ? 1 : -1;
     filtered.sort((a, b) => {
@@ -356,62 +348,269 @@
     return `<span class="pill pill-origen-in">${esc(srv)}</span>`;
   }
 
-  function renderDetailPanel(r) {
+  function extractTimeOnly(dtStr) {
+    const m = String(dtStr || '').match(/(\d{1,2}:\d{2}(?::\d{2})?)/);
+    return m ? m[1] : String(dtStr || '');
+  }
+
+  function catField(label, val, opts = {}) {
+    const v = String(val == null ? '' : val).trim();
+    const cls = ['cat-val'];
+    if (!v) cls.push('empty');
+    if (opts.bold) cls.push('bold');
+    if (opts.left) cls.push('left');
+    if (opts.warn) cls.push('warn-field');
+    return `
+      <div class="cat-kv-row">
+        <div class="cat-lbl" title="${esc(label)}">${esc(label)}</div>
+        <div class="${cls.join(' ')}" title="${esc(v)}">${esc(v || '—')}${opts.caret && v ? '<span style="opacity:.8;font-size:10px;margin-left:4px;">▾</span>' : ''}</div>
+      </div>
+    `;
+  }
+
+  function openSpuModal(recordId) {
+    const list = state.filteredRecords;
+    const idxInList = list.findIndex(x => x.id === recordId);
+    const r = idxInList >= 0 ? list[idxInList] : state.allRecords.find(x => x.id === recordId);
+    if (!r) return;
+
+    state.activeModalRecordId = r.id;
     const a = r.audit;
     const raw = r.raw;
-    const flagsList = [];
-    if (a.flags.isUnify) flagsList.push('Unify');
-    if (a.flags.isBroadSoft) flagsList.push('BroadSoft');
-    if (a.flags.isPET) flagsList.push('PET / Planta Externa');
-    if (a.flags.isCEX) flagsList.push('CEX');
-    if (a.flags.isReiteracion) flagsList.push('Reiteración');
-    if (raw.tipoCliente) flagsList.push(`Tipo: ${raw.tipoCliente}`);
 
-    const checksHtml = a.findings.map(f => {
-      const icon = f.severity === 'grave' ? '🚨' : f.severity === 'media' ? '⚠️' : f.severity === 'leve' ? 'ℹ️' : f.severity === 'ok' ? '✅' : '💡';
-      const ptsLabel = f.points < 0 ? `${f.points}%` : (f.severity === 'ok' ? 'OK' : 'Info');
+    $('spu-modal-title').textContent = `Contador CAT · Registro #${r.idx} — ${r.operador}`;
+    $('spu-modal-pos').textContent = idxInList >= 0 ? `${idxInList + 1} / ${list.length}` : `#${r.idx}`;
+    $('btn-spu-prev').disabled = idxInList <= 0;
+    $('btn-spu-next').disabled = idxInList < 0 || idxInList >= list.length - 1;
+
+    const inicioHora = extractTimeOnly(raw.fechaInicio);
+    const finHora = extractTimeOnly(raw.fechaFin);
+    const rangoHora = inicioHora && finHora
+      ? `${inicioHora} - ${finHora} (${r.tiempoSeconds} seg.)`
+      : `${r.fechaStr || '—'} (${r.tiempoSeconds} seg.)`;
+
+    const skillLabel = raw.skill
+      ? `${raw.skill} ${r.servicio === 'ATEMP' ? 'Atención Empresas' : r.servicio === 'MFE' || r.servicio === 'MFD' ? 'MFE Centralita' : r.servicio}`
+      : r.servicio;
+
+    const activeChecks = [];
+    if (a.flags.isBroadSoft) activeChecks.push('BroadSoft');
+    if (a.flags.isUnify) activeChecks.push('Unify');
+    if (String(raw.m365) === '1') activeChecks.push('M365');
+    if (String(raw.actEspecial) === '1') activeChecks.push('Act. Especial');
+    if (String(raw.trIndebida) === '1') activeChecks.push('Tr. Indebida');
+    if (raw.tipoCliente) activeChecks.push(raw.tipoCliente);
+    if (a.flags.isPET) activeChecks.push('PET');
+    if (a.flags.isCEX) activeChecks.push('CEX');
+
+    const failCodes = new Set(a.negativeFindings.map(f => f.code));
+    const warnNombre = failCodes.has('NOMBRE_VACIO') || failCodes.has('NOMBRE_BASURA') || failCodes.has('NOMBRE_INCORRECTO');
+    const warnCe = failCodes.has('CE_VACIO') || failCodes.has('CE_MOVIL_TRUCO') || failCodes.has('CE_FORMATO');
+    const warnCodCli = failCodes.has('COD_CLI_VACIO') || failCodes.has('COD_CLI_FALSO') || failCodes.has('COD_CLI_TRUNCADO_TEL') || failCodes.has('COD_CLI_TRUNCADO_SAM');
+    const warnInc = failCodes.has('EVASION_SAM_ACCION') || failCodes.has('SAM_SIN_COLUMNA') || failCodes.has('EVASION_AVERIA_SIN_CODIGO') || failCodes.has('AVERIA_SIN_CODIGO') || failCodes.has('ACCION_AVERIA_SIN_INC') || failCodes.has('REC_SIN_COLUMNA') || failCodes.has('PET_SIN_COLUMNA') || failCodes.has('INDICO_SIN_COLUMNA');
+    const warnHeco = failCodes.has('HECO_SIN_COLUMNA') || failCodes.has('HECO_EN_COL_ERRONEA');
+
+    const sevRank = { grave: 0, media: 1, leve: 2 };
+    const negs = [...a.negativeFindings].sort((x, y) => (sevRank[x.severity] ?? 3) - (sevRank[y.severity] ?? 3));
+    const positives = a.findings.filter(f => f.points >= 0);
+
+    const totalLost = negs.reduce((s, f) => s + Math.abs(f.points), 0);
+    const rawCalc = 100 - totalLost;
+    const capApplied = (a.graveCount >= 2 && rawCalc > 52) || (a.graveCount === 1 && rawCalc > 74);
+
+    const negHtml = negs.length === 0
+      ? `<div class="check-item ok"><div><div class="check-title">✅ Sin faltas atribuidas</div><div class="check-desc">Esta llamada cumple correctamente los criterios operativos evaluados para ${esc(r.servicio)}.</div></div><div class="check-pts">100%</div></div>`
+      : negs.map(f => {
+          const icon = f.severity === 'grave' ? '🚨' : f.severity === 'media' ? '⚠️' : 'ℹ️';
+          const sevBadge = f.severity === 'grave' ? 'FALTA GRAVE' : f.severity === 'media' ? 'ALERTA MEDIA' : 'AVISO LEVE';
+          return `
+            <div class="check-item ${f.severity}">
+              <div>
+                <div style="margin-bottom:3px;"><span class="fchip ${f.severity}" style="font-size:10px;padding:1px 6px;">${sevBadge} · ${esc(f.category)}</span></div>
+                <div class="check-title">${icon} ${esc(f.title.replace(/^🚨\s*/, ''))}</div>
+                <div class="check-desc">${esc(f.detail)}</div>
+              </div>
+              <div class="check-pts">${f.points}%</div>
+            </div>
+          `;
+        }).join('');
+
+    const posHtml = positives.map(f => {
+      const icon = f.severity === 'ok' ? '✅' : '💡';
       return `
-        <div class="check-item ${f.severity}">
+        <div class="check-item ${f.severity === 'ok' ? 'ok' : ''}">
           <div>
             <div class="check-title">${icon} ${esc(f.title)}</div>
             <div class="check-desc">${esc(f.detail)}</div>
           </div>
-          <div class="check-pts">${ptsLabel}</div>
+          <div class="check-pts">${f.severity === 'ok' ? 'OK' : 'Info'}</div>
         </div>
       `;
-    }).join('') || '<div class="check-item ok"><div><div class="check-title">✅ Sin observaciones</div><div class="check-desc">Cumple los criterios operativos evaluados.</div></div><div class="check-pts">OK</div></div>';
+    }).join('');
 
-    return `
-      <tr class="detail-row">
-        <td colspan="13">
-          <div class="detail-panel">
-            <div class="detail-box">
-              <h4>
-                <span>📝 Registro SPU Completo (#${r.idx})</span>
-                <span class="mono" style="font-size:11px;color:var(--text-muted);">${esc(flagsList.join(' · ') || 'Estándar')}</span>
-              </h4>
-              <div class="meta-grid">
-                <div class="meta-item"><div class="meta-k">Operador (Usuario)</div><div class="meta-v">${esc(r.operador)} (${esc(r.usuario || '—')})</div></div>
-                <div class="meta-item"><div class="meta-k">Inicio → Fin (${formatDuration(r.tiempoSeconds)})</div><div class="meta-v">${esc(r.fechaStr || '—')}</div></div>
-                <div class="meta-item"><div class="meta-k">Nº Abonado</div><div class="meta-v mono">${esc(r.abonado || '—')}</div></div>
-                <div class="meta-item"><div class="meta-k">Llamante / Contacto</div><div class="meta-v mono">${esc(raw.llamante || '—')} / ${esc(raw.contacto || '—')}</div></div>
-                <div class="meta-item"><div class="meta-k">Nº CE / Cod. Cliente</div><div class="meta-v mono">${esc(r.ce || '—')} / ${esc(r.codCliente || '—')}</div></div>
-                <div class="meta-item"><div class="meta-k">HECO / Nº Incidencia</div><div class="meta-v mono">${esc(raw.heco || '—')} / ${esc(raw.incidencia || '—')}</div></div>
-              </div>
-              <div style="font-size:11px;font-weight:700;color:var(--text-light);margin-bottom:6px;text-transform:uppercase;">Comentario SPU</div>
-              <div class="comment-box">${esc(raw.comentario || '(Sin comentario)')}</div>
+    const initials = (r.operador || 'OP').split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+
+    $('spu-modal-body').innerHTML = `
+      <!-- IZQUIERDA: INTERFAZ RÉPLICA CONTADOR CAT (SPU) -->
+      <div class="cat-window">
+        <div class="cat-titlebar">
+          <div class="cat-titlebar-left">
+            <span class="cat-phone-badge">📞</span>
+            <span>Contador CAT</span>
+          </div>
+          <span style="font-size:11px;color:#6b7280;">Vista SPU · Solo lectura</span>
+        </div>
+
+        <div class="cat-body">
+          <div class="cat-agent-col">
+            <div class="cat-avatar-box">
+              <div class="cat-avatar-circle">${esc(initials)}</div>
             </div>
-            <div class="detail-box">
-              <h4>
-                <span>🎯 Desglose de Auditoría</span>
-                <span class="eff-badge ${a.nivelKey}" style="font-size:12px;padding:2px 9px;">${r.score}% · ${a.nivel}</span>
-              </h4>
-              <div class="checklist">${checksHtml}</div>
+            <div class="cat-agent-name">${esc(r.operador)}</div>
+            <div class="cat-agent-id">ID: ${esc(r.usuario || '—')}</div>
+          </div>
+
+          <div class="cat-main-col">
+            <div class="cat-top-strip">
+              <div class="cat-purple-box caret" title="Servicio">${esc(r.servicio)}</div>
+              <div class="cat-purple-box caret" title="Origen">${esc(r.origen)}</div>
+              <div class="cat-purple-box caret" title="Skill">${esc(skillLabel)}</div>
+              <div class="cat-purple-box time-box" title="Horario y duración">${esc(rangoHora)}</div>
+            </div>
+
+            <div class="cat-fields-grid">
+              <!-- Campos izquierda SPU -->
+              <div class="cat-kv-list">
+                ${catField('Nº Abonado', raw.abonado, { bold: true })}
+                ${catField('Nº Llamante', raw.llamante)}
+                ${catField('Nº Contacto', raw.contacto)}
+                ${catField('Nº CE', raw.ce, { warn: warnCe })}
+                ${catField('NIF/CIF', raw.idFiscal)}
+                ${catField('Código ATOS', raw.codAtos)}
+                ${catField('F. Creac. ATOS', raw.fechaAtos)}
+                ${catField('Cod. Cliente', raw.codCliente, { warn: warnCodCli })}
+                ${catField('Nombre', raw.nombreCliente, { warn: warnNombre })}
+              </div>
+
+              <!-- Comentario central morado SPU -->
+              <div class="cat-comment-box">${esc(raw.comentario || '(Sin comentario registrado en SPU)')}</div>
+
+              <!-- Campos derecha SPU -->
+              <div class="cat-kv-list">
+                ${catField('Tipo Cliente', raw.tipoCliente)}
+                ${catField('Checks', activeChecks.join(', '), { left: true })}
+                ${catField('Motivo', raw.motivo, { left: true, caret: true })}
+                ${catField('SubMotivo', raw.subMotivo, { left: true, caret: true })}
+                ${catField('Desco', raw.desco, { left: true, caret: true })}
+                ${catField('Tipo Caso', raw.tipoCaso, { left: true, caret: true })}
+                ${catField('Acción', raw.accion, { left: true, caret: true })}
+                ${catField('Solución', raw.solucion, { left: true, caret: true })}
+
+                <div class="cat-bottom-tickets">
+                  <div class="cat-mini-field">
+                    <div class="cat-lbl">Nº Incidencia</div>
+                    <div class="cat-val ${raw.incidencia ? '' : 'empty'} ${warnInc ? 'warn-field' : ''}" title="${esc(raw.incidencia)}">${esc(raw.incidencia || '—')}</div>
+                  </div>
+                  <div class="cat-mini-field">
+                    <div class="cat-lbl">HECO</div>
+                    <div class="cat-val ${raw.heco ? '' : 'empty'} ${warnHeco ? 'warn-field' : ''}" title="${esc(raw.heco)}">${esc(raw.heco || '—')}</div>
+                  </div>
+                  <div class="cat-mini-field">
+                    <div class="cat-lbl">Id Empresa</div>
+                    <div class="cat-val ${raw.idEmpresa ? '' : 'empty'}" title="${esc(raw.idEmpresa)}">${esc(raw.idEmpresa || '—')}</div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
-        </td>
-      </tr>
+        </div>
+
+        <div class="cat-footer-bar">
+          <div class="cat-checks-inline">
+            <span>Etiquetas SPU:</span>
+            ${activeChecks.length ? activeChecks.map(c => `<span class="cat-check-tag">${esc(c)}</span>`).join('') : '<span style="color:#6b7280;">Estándar</span>'}
+          </div>
+          <span style="font-size:11px;color:#4b5563;">Campos en rojo indican omisión o dato inválido</span>
+        </div>
+      </div>
+
+      <!-- DERECHA: FEEDBACK DE AUDITORÍA -->
+      <div class="feedback-panel">
+        <div class="feedback-head">
+          <div>
+            <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:var(--text-light);">Feedback de Auditoría</div>
+            <div style="font-size:14px;font-weight:800;color:var(--text);">${esc(a.nivel)} · ${negs.length === 0 ? 'Sin faltas' : `${negs.length} hallazgo${negs.length > 1 ? 's' : ''}`}</div>
+          </div>
+          <div class="feedback-score-big">
+            <span class="eff-badge ${a.nivelKey}" style="font-size:16px;padding:6px 14px;">${r.score}%</span>
+          </div>
+        </div>
+
+        <div class="feedback-body">
+          <div class="feedback-formula">
+            <span><strong>Cálculo:</strong> Base 100% ${totalLost > 0 ? `− ${totalLost}% en deducciones` : '(sin deducciones)'}${capApplied ? ` → tope ${a.graveCount >= 2 ? '≤52%' : '≤74%'} por Falta Grave` : ''}</span>
+            <span class="mono" style="font-weight:800;">= ${r.score}%</span>
+          </div>
+
+          <div class="feedback-section-title">
+            <span>Por qué se atribuyen faltas</span>
+            <span class="mono" style="font-size:11px;">${a.graveCount}G · ${a.mediaCount}M · ${a.leveCount}L</span>
+          </div>
+          <div class="checklist">${negHtml}</div>
+
+          ${positives.length > 0 ? `
+            <div class="feedback-section-title" style="margin-top:4px;">
+              <span>Validaciones correctas / Exenciones</span>
+            </div>
+            <div class="checklist">${posHtml}</div>
+          ` : ''}
+        </div>
+      </div>
     `;
+
+    $('spu-modal').classList.add('open');
+  }
+
+  function closeSpuModal() {
+    state.activeModalRecordId = null;
+    $('spu-modal').classList.remove('open');
+  }
+
+  function stepSpuModal(delta) {
+    if (state.activeModalRecordId == null) return;
+    const list = state.filteredRecords;
+    const idx = list.findIndex(x => x.id === state.activeModalRecordId);
+    if (idx < 0) return;
+    const next = list[idx + delta];
+    if (next) openSpuModal(next.id);
+  }
+
+  function copyCurrentFeedback() {
+    const r = state.allRecords.find(x => x.id === state.activeModalRecordId);
+    if (!r) return;
+    const a = r.audit;
+    const lines = [
+      `Auditoría SPU — ${r.operador} (${r.servicio} | ${r.fechaStr})`,
+      `Abonado: ${r.abonado || '—'} | Cliente: ${r.nombreCliente || '—'} | Acción: ${r.accion || '—'}`,
+      `% Eficacia: ${r.score}% (${a.nivel})`,
+      ''
+    ];
+    if (a.negativeFindings.length === 0) {
+      lines.push('✅ Sin faltas: cumple correctamente la operativa SPU.');
+    } else {
+      lines.push('Faltas / oportunidades detectadas:');
+      for (const f of a.negativeFindings) {
+        lines.push(`- [${f.severity.toUpperCase()} ${f.points}%] ${f.title.replace(/^🚨\s*/, '')}: ${f.detail}`);
+      }
+    }
+    const text = lines.join('\n');
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(() => {
+        showStatus('📋 Feedback copiado al portapapeles, listo para pegar al operador.', 'ok');
+      }).catch(() => {
+        showStatus('No se pudo copiar automáticamente; selecciona el texto manualmente.', 'warn');
+      });
+    }
   }
 
   function renderCallsTable() {
@@ -422,12 +621,11 @@
     const start = (state.page - 1) * state.pageSize;
     const slice = list.slice(start, start + state.pageSize);
 
-    $('filtered-summary').innerHTML = `Mostrando <strong>${slice.length}</strong> de <strong>${total.toLocaleString('es-PE')}</strong> llamadas filtradas (${state.allRecords.length.toLocaleString('es-PE')} totales) · <em>Clic en una fila para ver detalle</em>`;
+    $('filtered-summary').innerHTML = `Mostrando <strong>${slice.length}</strong> de <strong>${total.toLocaleString('es-PE')}</strong> llamadas filtradas (${state.allRecords.length.toLocaleString('es-PE')} totales) · <em>Haz clic en cualquier fila para abrir el SPU y su feedback</em>`;
     $('page-info').textContent = `Página ${state.page} de ${totalPages}`;
     $('btn-prev').disabled = state.page <= 1;
     $('btn-next').disabled = state.page >= totalPages;
 
-    // Actualizar flechas de ordenamiento
     document.querySelectorAll('#calls-table thead tr.header-row th[data-sort]').forEach(th => {
       const key = th.dataset.sort;
       const isSorted = key === state.sortCol;
@@ -437,116 +635,20 @@
     });
 
     if (slice.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="13" class="empty-state">${state.allRecords.length === 0 ? 'Sube tu archivo Excel/CSV del SPU o pulsa <strong>⚡ Cargar Demo</strong> para iniciar la auditoría.' : 'Ninguna llamada coincide con los filtros activos.'}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="12" class="empty-state">${state.allRecords.length === 0 ? 'Sube tu archivo Excel/CSV del SPU o pulsa <strong>⚡ Cargar Demo</strong> para iniciar la auditoría.' : 'Ninguna llamada coincide con los filtros activos.'}</td></tr>`;
       return;
     }
-
-    const SHORT_LABELS = {
-      NOMBRE_VACIO: '👤 Sin nombre',
-      NOMBRE_BASURA: '👤 Nombre inválido',
-      NOMBRE_INCORRECTO: '👤 Nombre erróneo',
-      CIF_VACIO: '🪪 Sin CIF',
-      CIF_FORMATO: '🪪 CIF atípico',
-      CE_VACIO: '☎️ Sin Nº CE',
-      CE_MOVIL_TRUCO: '🚨 Nº CE trucado',
-      CE_FORMATO: '☎️ Nº CE inválido',
-      CE_IGUAL_CONTACTO: '☎️ CE = Contacto',
-      COD_CLI_SOLO_TEXTO: '🔢 Cod.Cli solo texto',
-      COD_CLI_VACIO: '🔢 Sin Cod. Cliente',
-      COD_CLI_FALSO: '🔢 Cod.Cli falso',
-      COD_CLI_TRUNCADO_TEL: '🔢 Cod.Cli truncado',
-      COD_CLI_TRUNCADO_SAM: '🔢 Cod.Cli = SAM',
-      COD_CLI_LONGITUD: '🔢 Cod.Cli atípico',
-      SEGURIDAD_INCOMPLETA: '🚨 Protocolo 1/3',
-      SEGURIDAD_FALTANTE: '🚨 Sin protocolo seg.',
-      EVASION_SAM_ACCION: '🚨 Evasión SAM',
-      SAM_SIN_COLUMNA: '🚨 SAM sin columna',
-      EVASION_AVERIA_SIN_CODIGO: '🚨 Avería sin código',
-      AVERIA_SIN_CODIGO: '🚨 Sin Nº Incidencia',
-      ACCION_AVERIA_SIN_INC: '🚨 Abierto sin Nº Inc.',
-      HECO_EN_COL_ERRONEA: '📋 HECO en Nº Inc.',
-      HECO_SIN_COLUMNA: '🚨 HECO sin columna',
-      HECO_NO_TIPICADO: '📋 HECO mal tipif.',
-      REC_SIN_COLUMNA: '🚨 REC sin columna',
-      PET_SIN_COLUMNA: '🚨 PET sin columna',
-      PET_COL_FORMATO: '📋 PET formato col.',
-      INDICO_SIN_COLUMNA: '📋 GPT sin columna',
-      REITERACION_SIN_REF: '🔁 Reit. sin código',
-      CONTACTO_TICKET_VACIO: '📞 Sin PC/TC/HC',
-      CONTACTO_TICKET_PARCIAL: '📞 Contacto incomp.',
-      CEX_SIN_TIPO: '🏷️ CEX sin tipo',
-      CORREO_ES_TELEFONO: '📧 Telf. en correo',
-      CORREO_PLANTILLA_VACIA: '📧 Correo vacío',
-      CORREO_FALTANTE: '📧 Sin correo',
-      COMENTARIO_VACIO: '🚨 Comentario vacío',
-      COMENTARIO_POBRE: '📝 Muy escueto',
-      GESTION_HUECA_SIN_PRUEBAS: '🚨 Sin pruebas/pasos',
-      GESTION_INCOMPLETA_BAJADA_VELOCIDAD: '⚡ Bajada vel. sin cierre',
-      GESTION_SIN_CIERRE: '⚠️ Sin cierre/gestión',
-      PLANTILLA_SIN_LIMPIAR: '🧹 Plantilla sucia',
-      FIJO_SIN_DESCARTES: '🔧 Sin descartes fijo',
-      SAM_SIN_DESCARTE_MASIVA_ORDENES: '🔍 Sin masivas/OOSS',
-      FIJO_DESCARTES_PARCIALES: '🔧 Descartes básicos',
-      FIJO_SOLO_REINICIO_PREVIO: '🔌 Sin prueba en línea',
-      FIJO_SIN_REINICIO: '🔌 Sin reinicio',
-      INCOMUNICACION_SOLO_DATOS: '☎️ Incom. sin voz',
-      VOZIP_SIN_DETALLE: '☎️ Voz IP sin detalle',
-      MOV_NAM1_SIN_ESCALAR: '📱 NAM 1 sin escalar',
-      MOV_DATOS_SIN_DESCARTES: '📱 Sin descartes datos',
-      MOV_DATOS_BASICO: '📱 Descartes datos inc.',
-      MOV_VOZ_SIN_PRUEBAS: '📱 Sin pruebas voz',
-      MOV_VOZ_PRUEBAS_PARCIALES: '📱 Pruebas voz inc.',
-      COBERTURA_MAS_30_DIAS: '🚨 REC > 30 días',
-      COBERTURA_SIN_IGRI: '📡 Sin IGRI',
-      COBERTURA_SIN_UBICACION: '📍 Sin ubicación',
-      MOV_CODIGO_NO_REC: '📱 Código no REC',
-      CORTADA_SIN_RELLAMADA: '📲 Sin rellamada',
-      TIPIFICACION_INCOHERENTE: '🔀 Tipif. incoherente',
-      MOTIVO_VOZ_MOVIL_EN_FIJO: '🔀 Motivo erróneo',
-      MOTIVO_INCOMUNICACION_EN_TV: '🔀 Incom. en TV',
-      CONTRADICCION_MASIVA: '🔀 Masiva contrad.',
-      MASIVA_SIN_CODIGO: '📡 Masiva sin INC',
-      TIEMPO_MUY_CORTO: '⏱️ Tiempo ≤15s',
-      TIEMPO_ALTO_NO_CONTESTA: '⏱️ Tiempo alto NC',
-      TIEMPO_ALTO_SIN_GESTION: '⏱️ Tiempo alto'
-    };
 
     const html = [];
     for (const r of slice) {
       const a = r.audit;
-      const isExp = state.expandedIds.has(r.id);
-
-      const badges = [];
-      if (a.negativeFindings.length === 0) {
-        badges.push('<span class="fchip ok">✅ Cumple operativa</span>');
-      } else {
-        // Ordenar: graves primero, luego medias, luego leves
-        const sevRank = { grave: 0, media: 1, leve: 2 };
-        const sortedNeg = [...a.negativeFindings].sort((x, y) => (sevRank[x.severity] ?? 3) - (sevRank[y.severity] ?? 3));
-        for (const f of sortedNeg) {
-          const shortLbl = SHORT_LABELS[f.code] || f.title.replace(/^🚨\s*/, '');
-          badges.push(`<span class="fchip ${f.severity}" title="${esc(f.title)}: ${esc(f.detail)}">${esc(shortLbl)}<span class="fpts">${f.points}%</span></span>`);
-        }
-      }
-      // Si hay aviso informativo especial (ej. luz roja + sync ok), mostrarlo en gris suave
-      const specialInfo = a.findings.find(f => f.code === 'AVISO_LUZ_ROJA_SYNC_OK');
-      if (specialInfo) {
-        badges.push(`<span class="fchip info" title="${esc(specialInfo.detail)}">💡 Luz roja vs Sync OK</span>`);
-      }
-
-      const totalLost = a.negativeFindings.reduce((s, f) => s + Math.abs(f.points), 0);
-      const rawScore = 100 - totalLost;
-      const capApplied = (a.graveCount >= 2 && rawScore > 52) || (a.graveCount === 1 && rawScore > 74);
-      const deltaHtml = totalLost === 0
-        ? '<div class="eff-delta ok">Sin restas</div>'
-        : `<div class="eff-delta ${a.graveCount > 0 ? 'neg' : 'warn'}" title="Base 100% − ${totalLost}% en deducciones${capApplied ? ' (tope por Falta Grave)' : ''}">−${totalLost} pts${capApplied ? ' · tope' : ''}</div>`;
-
       const ceExtra = r.ce ? `CE: ${r.ce}` : (r.codCliente ? `Cod: ${r.codCliente}` : (a.flags.isUnify ? 'Unify' : ''));
       const ticketCls = r.ticketSource === 'solo-texto' ? 'ticket-pill solo-texto' : 'ticket-pill';
       const ticketTitle = r.ticketSource === 'solo-texto' ? 'Detectado solo en comentario (falta en columna SPU)' : '';
+      const graveMark = a.graveCount > 0 ? `<span class="table-grave-dot" title="${a.graveCount} Falta(s) Grave(s) — clic para ver detalle">🚨</span>` : '';
 
       html.push(`
-        <tr class="data-row ${isExp ? 'expanded' : ''}" data-row-id="${r.id}">
+        <tr class="data-row" data-row-id="${r.id}" title="Clic para abrir vista SPU + Feedback">
           <td class="mono" style="color:var(--text-light);font-size:11.5px;">${r.idx}</td>
           <td>
             <div class="cell-main" title="${esc(r.operador)}">${esc(r.operador)}</div>
@@ -567,21 +669,15 @@
             <div class="cell-main" title="${esc(r.motivo)}">${esc(r.motivo || '—')}</div>
             <div class="cell-sub" title="${esc(r.subMotivo)}">${esc(r.subMotivo || '—')}</div>
           </td>
-          <td><div class="cell-main" style="max-width:140px;" title="${esc(r.accion)}">${esc(r.accion || '—')}</div></td>
+          <td><div class="cell-main" style="max-width:145px;" title="${esc(r.accion)}">${esc(r.accion || '—')}</div></td>
           <td><span class="${ticketCls}" title="${esc(ticketTitle)}">${esc(r.ticketDisplay)}</span></td>
           <td class="mono" style="white-space:nowrap;">${formatDuration(r.tiempoSeconds)}</td>
-          <td>
-            <div class="finding-badges">${badges.join('')}</div>
-          </td>
           <td class="eff-cell">
-            <span class="eff-badge ${a.nivelKey}">${r.score}%</span>
+            <span class="eff-badge ${a.nivelKey}">${r.score}%${graveMark}</span>
             <div class="eff-bar-track"><div class="eff-bar-fill ${a.nivelKey}" style="width:${r.score}%"></div></div>
-            ${deltaHtml}
           </td>
         </tr>
       `);
-
-      if (isExp) html.push(renderDetailPanel(r));
     }
 
     tbody.innerHTML = html.join('');
@@ -771,7 +867,7 @@
     }
   }
 
-  // Exportar Excel auditado (3 hojas)
+  // Exportar Excel auditado (2 hojas)
   function exportAuditExcel() {
     if (typeof XLSX === 'undefined' || state.filteredRecords.length === 0) return;
     const wb = XLSX.utils.book_new();
@@ -808,7 +904,6 @@
     const wsDetail = XLSX.utils.json_to_sheet(detailData);
     XLSX.utils.book_append_sheet(wb, wsDetail, 'Llamadas Auditadas');
 
-    // Hoja 2: Ranking operadores
     const opMap = new Map();
     for (const r of state.filteredRecords) {
       if (!opMap.has(r.operador)) opMap.set(r.operador, { Operador: r.operador, Usuario: r.usuario, Llamadas: 0, _sum: 0, Excelentes: 0, Criticas: 0, FaltasGraves: 0 });
@@ -861,7 +956,6 @@
     applyFiltersAndRender();
   }
 
-  // Wiring de eventos
   function initEvents() {
     $('btn-upload').addEventListener('click', () => $('file-input').click());
     $('file-input').addEventListener('change', e => {
@@ -872,13 +966,12 @@
     $('btn-demo').addEventListener('click', () => {
       const demoRows = (window.SPU_SAMPLE_ROWS || []).map(r => ({ ...r, _alreadyMapped: true }));
       processRows(demoRows, [`Demo Movistar Empresas (${demoRows.length} casos)`]);
-      showStatus(`⚡ Demo cargado con ${demoRows.length} casos reales representativos (de ~14% a 100%). Sube tu propio Excel cuando quieras.`, 'info');
+      showStatus(`⚡ Demo cargado con ${demoRows.length} casos reales representativos. Haz clic en cualquier fila para abrir el Contador CAT + Feedback.`, 'info');
     });
 
     $('btn-export').addEventListener('click', exportAuditExcel);
     $('btn-close-status').addEventListener('click', hideStatus);
 
-    // Drag & Drop
     const dz = $('dropzone');
     ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, e => {
       e.preventDefault();
@@ -890,7 +983,6 @@
     }));
     dz.addEventListener('drop', e => handleFiles(e.dataTransfer.files));
 
-    // Service tabs
     $('service-tabs').addEventListener('click', e => {
       const btn = e.target.closest('.tab-btn');
       if (!btn) return;
@@ -900,14 +992,12 @@
       applyFiltersAndRender();
     });
 
-    // View tabs
     $('view-tabs').addEventListener('click', e => {
       const btn = e.target.closest('.tab-btn');
       if (!btn) return;
       switchView(btn.dataset.view);
     });
 
-    // KPI click shortcuts
     $('kpi-grid').addEventListener('click', e => {
       const card = e.target.closest('.kpi-card');
       if (!card) return;
@@ -928,14 +1018,12 @@
       applyFiltersAndRender();
     });
 
-    // Global search
     $('global-search').addEventListener('input', e => {
       state.globalSearch = e.target.value;
       state.page = 1;
       applyFiltersAndRender();
     });
 
-    // Solo faltas graves
     $('btn-only-graves').addEventListener('click', () => {
       state.onlyGraves = !state.onlyGraves;
       $('btn-only-graves').classList.toggle('active', state.onlyGraves);
@@ -949,7 +1037,6 @@
       applyFiltersAndRender();
     });
 
-    // Column filters
     document.querySelectorAll('#calls-table .col-filter').forEach(el => {
       const col = el.dataset.col;
       const ev = el.tagName === 'SELECT' ? 'change' : 'input';
@@ -960,7 +1047,6 @@
       });
     });
 
-    // Sorting Calls table (ALL columns)
     document.querySelectorAll('#calls-table thead tr.header-row th[data-sort]').forEach(th => {
       th.addEventListener('click', () => {
         const key = th.dataset.sort;
@@ -968,13 +1054,12 @@
           state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
         } else {
           state.sortCol = key;
-          state.sortDir = (key === 'score' || key === 'tiempoSeconds' || key === 'hallazgosSort') ? 'desc' : 'asc';
+          state.sortDir = (key === 'score' || key === 'tiempoSeconds') ? 'desc' : 'asc';
         }
         applyFiltersAndRender();
       });
     });
 
-    // Sorting Operators table
     document.querySelectorAll('#ops-table thead th[data-opsort]').forEach(th => {
       th.addEventListener('click', () => {
         const key = th.dataset.opsort;
@@ -988,17 +1073,29 @@
       });
     });
 
-    // Expand / collapse call detail row
+    // Abrir modal réplica SPU + Feedback al hacer clic en una fila
     $('calls-tbody').addEventListener('click', e => {
       const tr = e.target.closest('tr.data-row');
       if (!tr) return;
       const id = Number(tr.dataset.rowId);
-      if (state.expandedIds.has(id)) state.expandedIds.delete(id);
-      else state.expandedIds.add(id);
-      renderCallsTable();
+      openSpuModal(id);
     });
 
-    // Filter from Operators table
+    // Controles del modal SPU
+    $('btn-close-spu').addEventListener('click', closeSpuModal);
+    $('btn-spu-prev').addEventListener('click', () => stepSpuModal(-1));
+    $('btn-spu-next').addEventListener('click', () => stepSpuModal(1));
+    $('btn-copy-feedback').addEventListener('click', copyCurrentFeedback);
+    $('spu-modal').addEventListener('click', e => {
+      if (e.target === $('spu-modal')) closeSpuModal();
+    });
+    document.addEventListener('keydown', e => {
+      if (!$('spu-modal').classList.contains('open')) return;
+      if (e.key === 'Escape') closeSpuModal();
+      else if (e.key === 'ArrowLeft') stepSpuModal(-1);
+      else if (e.key === 'ArrowRight') stepSpuModal(1);
+    });
+
     $('ops-tbody').addEventListener('click', e => {
       const btn = e.target.closest('.btn-filter-op');
       if (!btn) return;
@@ -1011,7 +1108,6 @@
       applyFiltersAndRender();
     });
 
-    // Filter from Analytics view
     $('top-issues-list').addEventListener('click', e => {
       const row = e.target.closest('.bar-row');
       if (!row) return;
@@ -1030,7 +1126,6 @@
       applyFiltersAndRender();
     });
 
-    // Pagination
     $('page-size').addEventListener('change', e => {
       state.pageSize = Number(e.target.value) || 100;
       state.page = 1;
@@ -1044,7 +1139,6 @@
       if (state.page < totalPages) { state.page++; renderCallsTable(); }
     });
 
-    // Modal Reglas
     $('btn-rules').addEventListener('click', () => $('rules-modal').classList.add('open'));
     $('btn-close-rules').addEventListener('click', () => $('rules-modal').classList.remove('open'));
     $('rules-modal').addEventListener('click', e => {
@@ -1052,7 +1146,6 @@
     });
   }
 
-  // Inicializar con Demo precargado para experiencia inmediata
   document.addEventListener('DOMContentLoaded', () => {
     initEvents();
     const demoRows = (window.SPU_SAMPLE_ROWS || []).map(r => ({ ...r, _alreadyMapped: true }));

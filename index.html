@@ -1,0 +1,308 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auditoría SPU · Movistar Empresas</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-wrap">
+      <div class="brand-badge">SPU</div>
+      <div>
+        <div class="brand-title">Auditoría de Tipificación · Movistar Empresas</div>
+        <div class="brand-sub">Evaluación automática por llamada para MFE / MFD, ATEMP y MOV. EMP.</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <input type="file" id="file-input" accept=".xlsx,.xls,.csv" multiple hidden />
+      <button class="btn btn-primary" id="btn-upload">📂 Subir Excel / CSV</button>
+      <button class="btn btn-ghost" id="btn-demo">⚡ Cargar Demo</button>
+      <button class="btn btn-ghost" id="btn-export" disabled>📥 Exportar Excel</button>
+      <button class="btn btn-ghost" id="btn-rules">📘 Reglas de Auditoría</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="status-banner" class="status-banner" role="status" aria-live="polite">
+      <span id="status-text"></span>
+      <button class="btn btn-outline btn-sm" id="btn-close-status">Cerrar</button>
+    </div>
+
+    <section id="dropzone" class="dropzone">
+      <div class="dropzone-info">
+        <div class="dropzone-icon">📊</div>
+        <div>
+          <div class="dropzone-title">Arrastra aquí tu exportación del SPU (Contador CAT)</div>
+          <div class="dropzone-desc">Acepta uno o varios archivos <strong>.xlsx</strong>, <strong>.xls</strong> o <strong>.csv</strong> simultáneamente. Todo se procesa localmente en tu navegador.</div>
+        </div>
+      </div>
+      <div class="dropzone-meta" id="loaded-files-chips">
+        <span class="file-chip">Sin archivos cargados aún</span>
+      </div>
+    </section>
+
+    <!-- KPIs -->
+    <section class="kpi-grid" id="kpi-grid">
+      <div class="kpi-card" data-kpi-filter="all" title="Ver todas las llamadas">
+        <div class="kpi-label">Llamadas Auditadas</div>
+        <div class="kpi-value" id="kpi-total">0</div>
+        <div class="kpi-sub" id="kpi-operators">0 operadores</div>
+      </div>
+      <div class="kpi-card" data-kpi-filter="all">
+        <div class="kpi-label">% Eficacia Promedio</div>
+        <div class="kpi-value" id="kpi-avg">—</div>
+        <div class="kpi-sub" id="kpi-avg-sub">Escala 0% – 100%</div>
+      </div>
+      <div class="kpi-card green" data-kpi-filter="excelente" title="Filtrar llamadas ≥ 85%">
+        <div class="kpi-label">Excelente (≥ 85%)</div>
+        <div class="kpi-value" id="kpi-exc">0</div>
+        <div class="kpi-sub" id="kpi-exc-pct">0% del total</div>
+      </div>
+      <div class="kpi-card blue" data-kpi-filter="aceptable" title="Filtrar llamadas 70% – 84%">
+        <div class="kpi-label">Aceptable (70–84%)</div>
+        <div class="kpi-value" id="kpi-acep">0</div>
+        <div class="kpi-sub" id="kpi-acep-pct">0% del total</div>
+      </div>
+      <div class="kpi-card amber" data-kpi-filter="mejorable" title="Filtrar llamadas 50% – 69%">
+        <div class="kpi-label">Mejorable (50–69%)</div>
+        <div class="kpi-value" id="kpi-mej">0</div>
+        <div class="kpi-sub" id="kpi-mej-pct">0% del total</div>
+      </div>
+      <div class="kpi-card red" data-kpi-filter="critico" title="Filtrar llamadas < 50%">
+        <div class="kpi-label">Crítico (&lt; 50%)</div>
+        <div class="kpi-value" id="kpi-crit">0</div>
+        <div class="kpi-sub" id="kpi-crit-pct">0% del total</div>
+      </div>
+      <div class="kpi-card red" data-kpi-filter="graves" title="Filtrar llamadas con al menos 1 Falta Grave">
+        <div class="kpi-label">Con Faltas Graves</div>
+        <div class="kpi-value" id="kpi-graves">0</div>
+        <div class="kpi-sub">Seguridad, evasión, etc.</div>
+      </div>
+    </section>
+
+    <!-- Controls Bar -->
+    <section class="controls-bar">
+      <div class="tabs-group" id="service-tabs">
+        <button class="tab-btn active" data-service="ALL">Todos <span class="tab-count" id="cnt-all">0</span></button>
+        <button class="tab-btn" data-service="MFE">MFE / MFD <span class="tab-count" id="cnt-mfe">0</span></button>
+        <button class="tab-btn" data-service="ATEMP">ATEMP <span class="tab-count" id="cnt-atemp">0</span></button>
+        <button class="tab-btn" data-service="MOV">MOV. EMP. <span class="tab-count" id="cnt-mov">0</span></button>
+      </div>
+
+      <div class="tabs-group" id="view-tabs">
+        <button class="tab-btn active" data-view="calls">📋 Llamadas</button>
+        <button class="tab-btn" data-view="operators">👥 Ranking Operadores</button>
+        <button class="tab-btn" data-view="analytics">📊 Radiografía de Fallos</button>
+      </div>
+
+      <div class="quick-actions">
+        <div class="search-box">
+          <span class="search-ico">🔍</span>
+          <input type="text" id="global-search" placeholder="Buscar en todo (texto, SAM, cliente...)" />
+        </div>
+        <button class="toggle-chip" id="btn-only-graves">🚨 Solo Faltas Graves</button>
+        <button class="btn btn-outline btn-sm" id="btn-clear-filters">↺ Limpiar filtros</button>
+      </div>
+    </section>
+
+    <!-- VIEW 1: LLAMADAS (FILA POR FILA) -->
+    <section id="view-calls" class="card">
+      <div class="card-toolbar">
+        <div class="card-toolbar-left">
+          <span id="filtered-summary">Mostrando <strong>0</strong> llamadas</span>
+          <span id="active-rule-chip" class="fchip grave hidden"></span>
+          <div class="legend-bar">
+            <span>Leyenda de deducciones:</span>
+            <span class="fchip grave">🚨 Falta Grave (tope ≤74%)</span>
+            <span class="fchip media">⚠️ Alerta Media</span>
+            <span class="fchip leve">ℹ️ Aviso Leve</span>
+            <span class="fchip ok">✅ Sin deducciones</span>
+          </div>
+        </div>
+        <div class="quick-actions">
+          <label for="page-size" style="font-size:12px;color:var(--text-light);">Filas/pág:</label>
+          <select id="page-size" class="col-filter" style="width:auto;">
+            <option value="50">50</option>
+            <option value="100" selected>100</option>
+            <option value="250">250</option>
+            <option value="99999">Todas</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table id="calls-table">
+          <thead>
+            <tr class="header-row">
+              <th data-sort="idx"><span class="th-inner"># <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="operador"><span class="th-inner">Operador <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="fechaMs"><span class="th-inner">Fecha / Hora <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="servicio"><span class="th-inner">Servicio <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="origen"><span class="th-inner">Origen <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="abonado"><span class="th-inner">Abonado / CE <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="nombreCliente"><span class="th-inner">Cliente / CIF <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="motivo"><span class="th-inner">Motivo / SubMotivo <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="accion"><span class="th-inner">Acción <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="ticketDisplay"><span class="th-inner">Ticket <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="tiempoSeconds"><span class="th-inner">Tiempo <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="hallazgosSort"><span class="th-inner">Qué redujo el % <span class="sort-ind">⇅</span></span></th>
+              <th data-sort="score" class="col-eficacia sorted"><span class="th-inner">% Eficacia <span class="sort-ind">↑</span></span></th>
+            </tr>
+            <tr class="filter-row">
+              <th><input type="text" class="col-filter" data-col="idx" placeholder="#" /></th>
+              <th><select class="col-filter" data-col="operador"><option value="">Todos</option></select></th>
+              <th><input type="text" class="col-filter" data-col="fecha" placeholder="dd/mm hh:" /></th>
+              <th><select class="col-filter" data-col="servicio"><option value="">Todos</option></select></th>
+              <th><select class="col-filter" data-col="origen"><option value="">Todos</option></select></th>
+              <th><input type="text" class="col-filter" data-col="abonado" placeholder="Nº / CE / Cod" /></th>
+              <th><input type="text" class="col-filter" data-col="cliente" placeholder="Nombre / CIF" /></th>
+              <th><select class="col-filter" data-col="motivo"><option value="">Todos</option></select></th>
+              <th><select class="col-filter" data-col="accion"><option value="">Todas</option></select></th>
+              <th><input type="text" class="col-filter" data-col="ticket" placeholder="SAM/HECO/REC" /></th>
+              <th>
+                <select class="col-filter" data-col="tiempo">
+                  <option value="">Todos</option>
+                  <option value="<=15">≤ 15s</option>
+                  <option value="16-120">16s – 2m</option>
+                  <option value="121-480">2m – 8m</option>
+                  <option value=">480">&gt; 8m</option>
+                </select>
+              </th>
+              <th>
+                <select class="col-filter" data-col="hallazgo">
+                  <option value="">Todos</option>
+                  <option value="grave">🚨 Con Falta Grave</option>
+                  <option value="media">⚠️ Con Alerta Media</option>
+                  <option value="leve">ℹ️ Con Aviso Leve</option>
+                  <option value="ok">✅ Sin fallos</option>
+                </select>
+              </th>
+              <th>
+                <select class="col-filter" data-col="scoreRange">
+                  <option value="">Todos %</option>
+                  <option value="excelente">≥ 85% Excelente</option>
+                  <option value="aceptable">70–84% Aceptable</option>
+                  <option value="mejorable">50–69% Mejorable</option>
+                  <option value="critico">&lt; 50% Crítico</option>
+                </select>
+              </th>
+            </tr>
+          </thead>
+          <tbody id="calls-tbody"></tbody>
+        </table>
+      </div>
+
+      <div class="pagination">
+        <div id="page-info">Página 1 de 1</div>
+        <div class="page-btns">
+          <button class="btn btn-outline btn-sm" id="btn-prev">← Anterior</button>
+          <button class="btn btn-outline btn-sm" id="btn-next">Siguiente →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- VIEW 2: RANKING POR OPERADOR -->
+    <section id="view-operators" class="card hidden">
+      <div class="card-toolbar">
+        <div class="card-toolbar-left">
+          <strong>Ranking de Eficacia por Operador</strong>
+          <span>Haz clic en cualquier cabecera para ordenar de mayor a menor o viceversa, o pulsa "Ver llamadas" para auditar a ese operador.</span>
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table id="ops-table">
+          <thead>
+            <tr class="header-row">
+              <th data-opsort="operador"><span class="th-inner">Operador <span class="sort-ind">⇅</span></span></th>
+              <th data-opsort="usuario"><span class="th-inner">Usuario <span class="sort-ind">⇅</span></span></th>
+              <th data-opsort="total"><span class="th-inner">Llamadas <span class="sort-ind">⇅</span></span></th>
+              <th data-opsort="serviciosStr"><span class="th-inner">Servicios <span class="sort-ind">⇅</span></span></th>
+              <th data-opsort="excPct"><span class="th-inner">Excelentes (≥85%) <span class="sort-ind">⇅</span></span></th>
+              <th data-opsort="critCount"><span class="th-inner">Críticas (&lt;50%) <span class="sort-ind">⇅</span></span></th>
+              <th data-opsort="gravesCount"><span class="th-inner">Faltas Graves <span class="sort-ind">⇅</span></span></th>
+              <th data-opsort="topIssue"><span class="th-inner">Principal Oportunidad <span class="sort-ind">⇅</span></span></th>
+              <th>Acción</th>
+              <th data-opsort="avgScore" class="col-eficacia sorted"><span class="th-inner">% Eficacia <span class="sort-ind">↓</span></span></th>
+            </tr>
+          </thead>
+          <tbody id="ops-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- VIEW 3: RADIOGRAFÍA DE FALLOS -->
+    <section id="view-analytics" class="analytics-grid hidden">
+      <div class="card">
+        <div class="card-toolbar">
+          <strong>Top Incumplimientos Detectados</strong>
+          <span style="font-size:12px;color:var(--text-light);">Haz clic en un fallo para filtrar esas llamadas</span>
+        </div>
+        <div class="bar-list" id="top-issues-list"></div>
+      </div>
+      <div class="card">
+        <div class="card-toolbar">
+          <strong>% Eficacia Promedio por Servicio</strong>
+          <span style="font-size:12px;color:var(--text-light);">Comparativa operativa</span>
+        </div>
+        <div class="bar-list" id="service-breakdown-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: REGLAS DE AUDITORÍA -->
+  <div class="modal-backdrop" id="rules-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <strong>📘 Reglas de Auditoría SPU · Movistar Empresas</strong>
+        <button class="btn btn-outline btn-sm" id="btn-close-rules">✕ Cerrar</button>
+      </div>
+      <div class="modal-body">
+        <div class="rule-block">
+          <h4>🚨 Faltas Graves (limitan la nota a ≤ 74%, o ≤ 52% si hay 2 o más)</h4>
+          <ul>
+            <li><strong>Protocolo de seguridad omitido (-30%):</strong> Obligatorio al <em>activar desvíos</em> (no al desactivar) y al gestionar <em>PUK</em>. Exige 2 de 3: interlocutor autorizado, últimos 4 dígitos cuenta bancaria o llamar desde línea de empresa. Exento si viene transferido por Comercial/CGC y consta en el SPU.</li>
+            <li><strong>Evasión de campo obligatorio en SPU (-28% a -30%):</strong> Abrir SAM (<code>2026...</code>), HECO (<code>26V...</code>), REC (<code>REC-...</code>) o PET (<code>PET...</code>) en el texto dejando vacía la columna <code>Nº Incidencia</code> / <code>HECO</code> (especialmente usando <code>Resuelto</code> o <code>Asesoramiento</code>). <em>Exento en Reiteración Avería.</em></li>
+            <li><strong>Regla de los 30 días en Cobertura Móvil (-22%):</strong> No se deben realizar pruebas ni abrir <code>REC-...</code> si el problema tiene más de 30 días / siempre.</li>
+            <li><strong>Gestión hueca sin pruebas (-22%), Nº CE trucado en MFE (-18%)</strong> o <strong>Comentario prácticamente vacío (-30%)</strong>.</li>
+          </ul>
+        </div>
+        <div class="rule-block">
+          <h4>📧 Correo Electrónico para Encuesta (-12% si falta)</h4>
+          <ul>
+            <li>Obligatorio en llamadas entrantes (<code>CPSA</code>) de <code>ATEMP</code>, <code>MOV. EMP.</code> y <code>MFE/MFD</code> (se acepta correo válido o negativa documentada del cliente).</li>
+            <li><strong>10 Exenciones oficiales:</strong> Comercial, Cobertura móvil, Salientes (<code>AGENDADA</code> / <code>BACKOFFICE</code>), CGC/CGP, Tickets HECO, PET (Planta Externa / <code>Boletín G1</code>), CEX (debe indicar tipo de CEX), TELCO/Residencial, Operador no formado escalando nivel superior y Llamada cortada/No contesta.</li>
+          </ul>
+        </div>
+        <div class="rule-block">
+          <h4>🏢 Campos MFE / MFD BroadSoft y Excepciones</h4>
+          <ul>
+            <li>En <code>MFE</code> y <code>MFD</code> (mismas reglas): exige <code>Nº CE</code> (fijo español distinto a contacto) y <code>Cod. Cliente</code> real (penaliza códigos falsos como <code>0000</code>/<code>1111111</code> o teléfonos/SAM truncados).</li>
+            <li><strong>Exentos de Nº CE y Cod. Cliente:</strong> <code>No es MFE</code> / <code>LEGADO</code> / <code>TELCO</code>, <code>Unify = 1</code>, <code>Puestos Móviles</code>, <code>Comercial</code>, <code>PET</code> y <code>CEX</code>.</li>
+            <li>En <code>PET</code> (<code>900111002</code> / 112 / Policía): exento de Nombre personal e Id. Fiscal, pero <strong>obligatorio</strong> registrar código <code>PET...</code> en <code>Nº Incidencia</code>.</li>
+          </ul>
+        </div>
+        <div class="rule-block">
+          <h4>🔧 Calidad Técnica, Contacto y Tiempo</h4>
+          <ul>
+            <li><strong>Contacto en tickets:</strong> Al abrir SAM, HECO o REC es obligatorio indicar <code>PC</code>, <code>TC</code> y <code>HC</code> en el comentario.</li>
+            <li><strong>Conectividad fija:</strong> Descartes (sincronismo/ONT, ping/IP, masivas/órdenes/incidencias) + reinicio eléctrico en llamada. <em>"Luz roja" + "sincroniza/ping ok"</em> se muestra solo como aviso informativo sin penalizar.</li>
+            <li><strong>Móviles y Bajada de velocidad:</strong> Datos (alta, no suspensión/restricción, <code>NAM 0</code> —si <code>NAM 1</code> escalar a supervisor—, <code>VLR/MSC 34</code>, internet 1-0, sin reducción velocidad —si hay bajada/bono agotado, derivar a Comercial y documentar cierre—, white list, APN, reset global); Voz (reinicio móvil, reset global, prueba cruzada); Cobertura (IGRI + ubicación + &lt;30 días).</li>
+            <li><strong>Alerta media de Tiempo (-10%):</strong> Llamada ≤15s con apertura de avería/gestión extensa, o llamadas muy largas con comentario mínimo.</li>
+            <li><strong>No evaluados:</strong> Columna <code>CPSA</code> y códigos internos (<code>CE02</code>, <code>CE05</code>, <code>8011</code>, <code>SNIJ</code>, <code>ID plan</code>).</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="auditor.js"></script>
+  <script src="sample_data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

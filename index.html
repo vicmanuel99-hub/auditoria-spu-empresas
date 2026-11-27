@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=2" />
   <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
 </head>
 <body>
@@ -117,13 +117,6 @@
         <div class="card-toolbar-left">
           <span id="filtered-summary">Mostrando <strong>0</strong> llamadas</span>
           <span id="active-rule-chip" class="fchip grave hidden"></span>
-          <div class="legend-bar">
-            <span>Leyenda de deducciones:</span>
-            <span class="fchip grave">🚨 Falta Grave (tope ≤74%)</span>
-            <span class="fchip media">⚠️ Alerta Media</span>
-            <span class="fchip leve">ℹ️ Aviso Leve</span>
-            <span class="fchip ok">✅ Sin deducciones</span>
-          </div>
         </div>
         <div class="quick-actions">
           <label for="page-size" style="font-size:12px;color:var(--text-light);">Filas/pág:</label>
@@ -151,7 +144,6 @@
               <th data-sort="accion"><span class="th-inner">Acción <span class="sort-ind">⇅</span></span></th>
               <th data-sort="ticketDisplay"><span class="th-inner">Ticket <span class="sort-ind">⇅</span></span></th>
               <th data-sort="tiempoSeconds"><span class="th-inner">Tiempo <span class="sort-ind">⇅</span></span></th>
-              <th data-sort="hallazgosSort"><span class="th-inner">Qué redujo el % <span class="sort-ind">⇅</span></span></th>
               <th data-sort="score" class="col-eficacia sorted"><span class="th-inner">% Eficacia <span class="sort-ind">↑</span></span></th>
             </tr>
             <tr class="filter-row">
@@ -172,15 +164,6 @@
                   <option value="16-120">16s – 2m</option>
                   <option value="121-480">2m – 8m</option>
                   <option value=">480">&gt; 8m</option>
-                </select>
-              </th>
-              <th>
-                <select class="col-filter" data-col="hallazgo">
-                  <option value="">Todos</option>
-                  <option value="grave">🚨 Con Falta Grave</option>
-                  <option value="media">⚠️ Con Alerta Media</option>
-                  <option value="leve">ℹ️ Con Aviso Leve</option>
-                  <option value="ok">✅ Sin fallos</option>
                 </select>
               </th>
               <th>
@@ -255,6 +238,26 @@
     </section>
   </main>
 
+  <!-- MODAL: VISOR SPU (CONTADOR CAT) + FEEDBACK LATERAL -->
+  <div class="modal-backdrop" id="spu-modal">
+    <div class="spu-audit-modal" role="dialog" aria-modal="true" aria-labelledby="spu-modal-title">
+      <div class="spu-modal-topbar">
+        <div class="spu-modal-title-wrap">
+          <span class="spu-win-icon">📞</span>
+          <strong id="spu-modal-title">Contador CAT · Auditoría de Llamada</strong>
+          <span id="spu-modal-pos" class="spu-pos-pill">1 / 1</span>
+        </div>
+        <div class="spu-modal-nav">
+          <button class="btn btn-outline btn-sm" id="btn-spu-prev" title="Llamada anterior (←)">← Anterior</button>
+          <button class="btn btn-outline btn-sm" id="btn-spu-next" title="Siguiente llamada (→)">Siguiente →</button>
+          <button class="btn btn-outline btn-sm" id="btn-copy-feedback">📋 Copiar Feedback</button>
+          <button class="btn btn-outline btn-sm" id="btn-close-spu">✕ Cerrar</button>
+        </div>
+      </div>
+      <div class="spu-split-body" id="spu-modal-body"></div>
+    </div>
+  </div>
+
   <!-- MODAL: REGLAS DE AUDITORÍA -->
   <div class="modal-backdrop" id="rules-modal">
     <div class="modal">
@@ -301,8 +304,8 @@
     </div>
   </div>
 
-  <script src="auditor.js"></script>
-  <script src="sample_data.js"></script>
-  <script src="app.js"></script>
+  <script src="auditor.js?v=2"></script>
+  <script src="sample_data.js?v=2"></script>
+  <script src="app.js?v=2"></script>
 </body>
 </html>
